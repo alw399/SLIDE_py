@@ -26,6 +26,12 @@ class Estimator():
     
     def predict(self, X):
         return self.model.predict(X)
+
+    def predict_scores(self, X):
+        """Return continuous scores for binary ROC AUC, preserving predict() semantics."""
+        if isinstance(self.model, LogisticRegression):
+            return self.model.predict_proba(X)[:, 1]
+        return self.predict(X)
     
     def train_test_split(self, X, y, test_size=0.2, seed=1334):
         X_train, X_test, y_train, y_test = train_test_split(
@@ -33,12 +39,19 @@ class Estimator():
         return X_train, X_test, y_train, y_test
 
     def score(self, yhat, y):
-        yhat = [1 if i >= 0.5 else 0 for i in yhat]
         if len(np.unique(y)) == 1:
             print('All same class')
             return None
         auc = roc_auc_score(y, yhat)
         return auc
+
+    @staticmethod
+    def _make_scaler(scaler, feature_range=(-1, 1)):
+        if scaler == 'minmax':
+            return MinMaxScaler(feature_range=feature_range)
+        if scaler == 'standard':
+            return StandardScaler()
+        return None
 
     @staticmethod
     def scale_features(X, scaler, feature_range=(-1, 1)):
@@ -48,11 +61,8 @@ class Estimator():
         if len(X.shape) == 1:
             X = X.reshape(-1, 1)
             
-        if scaler == 'minmax':
-            scaler = MinMaxScaler(feature_range=feature_range)
-        elif scaler == 'standard':
-            scaler = StandardScaler()
-        else:
+        scaler = Estimator._make_scaler(scaler, feature_range)
+        if scaler is None:
             return X
             
         scaler.fit(X)
@@ -60,14 +70,19 @@ class Estimator():
 
     def evaluate(self, X, y, n_iters=10, test_size=0.15):
         scores = [] 
-        X = X.copy()
-
-        X = self.scale_features(X, scaler=self.scaler)
+        X = np.asarray(X).copy()
+        if X.ndim == 1:
+            X = X.reshape(-1, 1)
+        y = np.asarray(y).reshape(-1)
 
         for iter in range(n_iters):
             X_train, X_test, y_train, y_test = self.train_test_split(X, y, test_size, seed=iter)
+            scaler = self._make_scaler(self.scaler)
+            if scaler is not None:
+                X_train = scaler.fit_transform(X_train)
+                X_test = scaler.transform(X_test)
             self.fit(X_train, y_train)
-            y_pred = self.predict(X_test)
+            y_pred = self.predict_scores(X_test)
             scores.append(self.score(y_pred, y_test))
             
         return np.array(scores)
